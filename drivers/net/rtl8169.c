@@ -1031,7 +1031,6 @@ static int rtl_send_common(struct udevice *dev, unsigned long dev_iobase,
 	else
 		RTL_W8(TxPoll_8169, 0x40);	/* set polling bit */
 
-	tpc->cur_tx++;
 	to = currticks() + TX_TIMEOUT;
 	do {
 		rtl_inval_tx_desc(&tpc->TxDescArray[desc_idx]);
@@ -1041,6 +1040,7 @@ static int rtl_send_common(struct udevice *dev, unsigned long dev_iobase,
 	if (currticks() >= to) {
 		ret = -ETIMEDOUT;
 	} else {
+		tpc->cur_tx++;
 		ret = 0;
 	}
 
