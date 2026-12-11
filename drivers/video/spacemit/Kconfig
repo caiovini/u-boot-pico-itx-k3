@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-2.0
+
+menuconfig VIDEO_SPACEMIT
+	bool "Enable SPACEMIT Video Support"
+	depends on VIDEO
+	help
+	  SPACEMIT SoCs provide video output capabilities via the Saturn DPU
+	  and DisplayPort / eDP / MIPI-DSI interfaces.
+
+config VIDEO_SPACEMIT_MAX_XRES
+	int "Maximum horizontal resolution (for memory allocation purposes)"
+	depends on VIDEO_SPACEMIT
+	default 1920
+	help
+	  The maximum horizontal resolution to support for the framebuffer.
+
+config VIDEO_SPACEMIT_MAX_YRES
+	int "Maximum vertical resolution (for memory allocation purposes)"
+	depends on VIDEO_SPACEMIT
+	default 1080
+	help
+	  The maximum vertical resolution to support for the framebuffer.
+
+if VIDEO_SPACEMIT
+
+config DISPLAY_SPACEMIT_INNO_DP
+	bool "INNO DP/EDP Port"
+	depends on VIDEO_SPACEMIT
+	select DISPLAY
+	help
+	  This enables SpacemiT K3 Innosilicon DisplayPort / eDP output
+	  support (including onboard DP-to-HDMI outputs such as Pico-ITX DP1).
+
+endif

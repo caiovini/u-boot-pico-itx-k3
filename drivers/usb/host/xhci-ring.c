@@ -1047,3 +1047,213 @@ abort:
 	udev->act_len = 0;
 	return -ETIMEDOUT;
 }
+
+#if CONFIG_IS_ENABLED(DM_USB)
+#include <dm.h>
+#include <dm/uclass-internal.h>
+
+#define MAX_TOUCH_EPS 4
+
+struct touch_ep_state {
+	struct usb_device *udev;
+	struct xhci_ctrl *ctrl;
+	int ep_index;
+	int len;
+	int armed;
+	u64 buf_dma;
+	u8 buf[64] __aligned(64);
+};
+
+static int touch_inited;
+static int touch_ep_count;
+static struct touch_ep_state touch_eps[MAX_TOUCH_EPS] __aligned(64);
+static u8 hid_report_desc_buf[256] __aligned(64);
+
+static int arm_touch_trb(struct touch_ep_state *te)
+{
+	struct xhci_virt_device *virt_dev = te->ctrl->devs[te->udev->slot_id];
+	struct xhci_ep_ctx *ep_ctx;
+	struct xhci_ring *ring;
+	struct xhci_generic_trb *start_trb;
+	int start_cycle;
+	u32 field, trb_fields[4];
+
+	if (!virt_dev)
+		return -ENODEV;
+
+	ring = virt_dev->eps[te->ep_index].ring;
+	if (!ring)
+		return -EINVAL;
+
+	xhci_inval_cache((uintptr_t)virt_dev->out_ctx->bytes,
+			 virt_dev->out_ctx->size);
+	ep_ctx = xhci_get_ep_ctx(te->ctrl, virt_dev->out_ctx, te->ep_index);
+	if ((le32_to_cpu(ep_ctx->ep_info) & EP_STATE_MASK) == EP_STATE_HALTED)
+		reset_ep(te->udev, te->ep_index);
+
+	if (prepare_ring(te->ctrl, ring, EP_STATE_RUNNING) < 0)
+		return -EIO;
+
+	xhci_flush_cache((uintptr_t)te->buf, sizeof(te->buf));
+	start_trb = &ring->enqueue->generic;
+	start_cycle = ring->cycle_state;
+
+	field = TRB_IOC | TRB_ISP | TRB_TYPE(TRB_NORMAL);
+	if (start_cycle == 0)
+		field |= TRB_CYCLE;
+
+	trb_fields[0] = lower_32_bits(te->buf_dma);
+	trb_fields[1] = upper_32_bits(te->buf_dma);
+	trb_fields[2] = TRB_LEN(te->len) | TRB_TD_SIZE((u32)0) | TRB_INTR_TARGET(0);
+	trb_fields[3] = field;
+
+	queue_trb(te->ctrl, ring, false, trb_fields);
+	giveback_first_trb(te->udev, te->ep_index, start_cycle, start_trb);
+	return 0;
+}
+
+static void collect_hid_eps_in_tree(struct udevice *parent)
+{
+	struct udevice *child;
+
+	for (device_find_first_child(parent, &child);
+	     child && touch_ep_count < MAX_TOUCH_EPS;
+	     device_find_next_child(&child)) {
+		struct usb_device *udev;
+		int i, e, n_if;
+
+		if (!device_active(child))
+			continue;
+
+		if (device_get_uclass_id(child) == UCLASS_BOOTDEV ||
+		    device_get_uclass_id(child) == UCLASS_USB_EMUL ||
+		    device_get_uclass_id(child) == UCLASS_BLK)
+			continue;
+
+		udev = dev_get_parent_priv(child);
+		if (udev && udev->slot_id > 0) {
+			n_if = udev->config.desc.bNumInterfaces;
+			if (n_if > USB_MAXINTERFACES)
+				n_if = USB_MAXINTERFACES;
+			for (i = 0; i < n_if && touch_ep_count < MAX_TOUCH_EPS; i++) {
+				struct usb_interface *iface = &udev->config.if_desc[i];
+				int ifnum = iface->desc.bInterfaceNumber;
+				int hid_initialized = 0;
+
+				if (iface->desc.bInterfaceClass != USB_CLASS_HID)
+					continue;
+
+				for (e = 0; e < iface->no_of_ep && touch_ep_count < MAX_TOUCH_EPS; e++) {
+					struct usb_endpoint_descriptor *ep = &iface->ep_desc[e];
+					struct touch_ep_state *te;
+					unsigned long pipe;
+
+					if ((ep->bmAttributes & USB_ENDPOINT_XFERTYPE_MASK) !=
+					    USB_ENDPOINT_XFER_INT ||
+					    !(ep->bEndpointAddress & USB_DIR_IN))
+						continue;
+
+					if (!hid_initialized) {
+						hid_initialized = 1;
+						/* Standard Linux usbhid bringup (needed by STM32 0484:5750) */
+						usb_set_idle(udev, ifnum, 0, 0);
+						usb_control_msg(udev, usb_rcvctrlpipe(udev, 0),
+								USB_REQ_GET_DESCRIPTOR,
+								USB_DIR_IN | USB_RECIP_INTERFACE,
+								(0x22 << 8) | 0, ifnum,
+								hid_report_desc_buf,
+								sizeof(hid_report_desc_buf),
+								USB_CNTL_TIMEOUT);
+					}
+
+					te = &touch_eps[touch_ep_count];
+					pipe = usb_rcvintpipe(udev, ep->bEndpointAddress);
+					te->udev = udev;
+					te->ctrl = xhci_get_ctrl(udev);
+					te->ep_index = usb_pipe_ep_index(pipe);
+					te->len = le16_to_cpu(ep->wMaxPacketSize);
+					if (te->len <= 0 || te->len > (int)sizeof(te->buf))
+						te->len = sizeof(te->buf);
+					te->buf_dma = xhci_dma_map(te->ctrl, te->buf, sizeof(te->buf));
+
+					if (arm_touch_trb(te) == 0) {
+						te->armed = 1;
+						touch_ep_count++;
+						printf("[usb_touch] HID touch active: %04x:%04x '%s' if=%d ep=0x%02x (idx=%d) maxp=%d\n",
+						       udev->descriptor.idVendor,
+						       udev->descriptor.idProduct,
+						       udev->prod, ifnum,
+						       ep->bEndpointAddress,
+						       te->ep_index, te->len);
+					}
+				}
+			}
+		}
+
+		collect_hid_eps_in_tree(child);
+	}
+}
+
+int usb_touch_poll(void)
+{
+	int touched = 0;
+	int k;
+
+	if (!touch_inited) {
+		struct udevice *bus;
+
+		touch_inited = 1;
+		for (uclass_find_first_device(UCLASS_USB, &bus);
+		     bus && touch_ep_count < MAX_TOUCH_EPS;
+		     uclass_find_next_device(&bus)) {
+			if (!device_active(bus))
+				continue;
+			collect_hid_eps_in_tree(bus);
+		}
+		return 0;
+	}
+
+	if (touch_ep_count == 0)
+		return 0;
+
+	/* All touch endpoints live on the K3 XHCI controller (touch_eps[0].ctrl) */
+	while (event_ready(touch_eps[0].ctrl)) {
+		struct xhci_ctrl *ctrl = touch_eps[0].ctrl;
+		union xhci_trb *event = ctrl->event_ring->dequeue;
+		trb_type type = TRB_FIELD_TO_TYPE(le32_to_cpu(event->event_cmd.flags));
+		u32 field = le32_to_cpu(event->trans_event.flags);
+		xhci_comp_code comp =
+			GET_COMP_CODE(le32_to_cpu(event->trans_event.transfer_len));
+
+		xhci_acknowledge_event(ctrl);
+
+		if (type != TRB_TRANSFER)
+			continue;
+
+		for (k = 0; k < touch_ep_count; k++) {
+			struct touch_ep_state *te = &touch_eps[k];
+
+			if (!te->armed)
+				continue;
+			if (TRB_TO_SLOT_ID(field) == te->udev->slot_id &&
+			    TRB_TO_EP_INDEX(field) == te->ep_index) {
+				if (comp == COMP_SUCCESS || comp == COMP_SHORT_TX) {
+					xhci_inval_cache((uintptr_t)te->buf, sizeof(te->buf));
+					touched = 1;
+				} else if (comp == COMP_STALL) {
+					reset_ep(te->udev, te->ep_index);
+				}
+				arm_touch_trb(te);
+				break;
+			}
+		}
+	}
+
+	return touched;
+}
+#else
+int usb_touch_poll(void)
+{
+	return 0;
+}
+#endif

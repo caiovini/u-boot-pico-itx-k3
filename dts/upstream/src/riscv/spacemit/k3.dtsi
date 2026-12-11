@@ -6,6 +6,7 @@
 
 #include <dt-bindings/clock/spacemit,k3-clocks.h>
 #include <dt-bindings/reset/spacemit,k3-resets.h>
+#include <dt-bindings/power-domain/k3-pmu.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 
 /dts-v1/;
@@ -831,6 +832,7 @@
 	};
 
 	soc: soc {
+		bootph-all;
 		compatible = "simple-bus";
 		interrupt-parent = <&saplic>;
 		#address-cells = <2>;
@@ -1807,6 +1809,47 @@
 			#clock-cells = <1>;
 			#power-domain-cells = <1>;
 			#reset-cells = <1>;
+		};
+
+		pmu: power-management@d4282800 {
+			compatible = "spacemit,k3-pm-domain";
+			reg = <0x0 0xd4282800 0x0 0x400>;
+			#power-domain-cells = <1>;
+			spacemit,default-on = <K3_PMU_LCD1_PWR_DOMAIN>;
+		};
+
+		dpu: dpu@c0340000 {
+			bootph-all;
+			compatible = "spacemit,dpu";
+			reg = <0x0 0xc0340000 0x0 0x54000>,
+			      <0x0 0xc0440000 0x0 0x54000>;
+			reg-names = "crtc0", "crtc1";
+			status = "disabled";
+		};
+
+		dp1: dp1@cac88000 {
+			compatible = "spacemit,inno-dp";
+			reg = <0x0 0xcac88000 0x0 0x4000>;
+			reg-names = "base";
+			dpu-id = <1>;
+			dp-id = <1>;
+			clocks = <&syscon_apmu CLK_APMU_DSI4LN2_LCD_PXCLK>,
+				 <&syscon_apmu CLK_APMU_DSI4LN2_LCD_MCLK>,
+				 <&syscon_apmu CLK_APMU_DSI4LN2_DSI_ESC>,
+				 <&syscon_apmu CLK_APMU_DSI4LN2_DPU_ACLK>,
+				 <&syscon_apmu CLK_APMU_DSI4LN2_LCD_DSC>,
+				 <&syscon_apmu CLK_APMU_EDP1_PXCLK>;
+			clock-names = "pxclk", "mclk", "escclk", "aclk", "dscclk", "dppxclk";
+			resets = <&syscon_apmu RESET_APMU_DSI4LN2_LCD_MCLK>,
+				 <&syscon_apmu RESET_APMU_DSI4LN2_LCD_SW>,
+				 <&syscon_apmu RESET_APMU_DSI4LN2_ESCCLK>,
+				 <&syscon_apmu RESET_APMU_DSI4LN2_DPU_ACLK>,
+				 <&syscon_apmu RESET_APMU_DSI4LN2_LCD_DSCCLK>,
+				 <&syscon_apmu RESET_APMU_EDP1>;
+			reset-names = "mclk_reset", "lcd_reset", "esc_reset", "aclk_reset",
+				      "dscclk_reset", "dp_reset";
+			power-domains = <&pmu K3_PMU_LCD1_PWR_DOMAIN>;
+			status = "disabled";
 		};
 
 		syscon_dciu: system-controller@d8440000 {

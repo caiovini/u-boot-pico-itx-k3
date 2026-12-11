@@ -2170,12 +2170,27 @@ Pico-ITX** (`spacemit/k3-pico-itx`).
     the active U-Boot network interface and accepts runtime `ethaddr`/`eth1addr`
     updates from `config.toml`.
 
-* **HDMI LCD Waveshare Screen Support**
+* **HDMI LCD Display & USB HID Touch Wakeup Support (`dpu@c0340000` -> `dp1@cac88000`)**
+  - `drivers/power/domain/k3-power-domain.c`, `include/dt-bindings/power-domain/k3-pmu.h`:
+    Ported SpacemiT K3 APMU power-domain driver (`CONFIG_SPACEMIT_K3_POWER_DOMAIN=y`)
+    to power on `K3_PMU_LCD1_PWR_DOMAIN` at boot.
+  - `drivers/video/spacemit/` (`spacemit_dpu.c`, `spacemit_inno_dp.c`, `dp/inno_dp.c`, `dp/inno_dp_phy.c`):
+    Ported SpacemiT K3 Saturn DPU1 (`0xc0440000`) + Innosilicon DP1 (`0xcac88000`)
+    driver (`CONFIG_VIDEO_SPACEMIT=y`, `CONFIG_DISPLAY_SPACEMIT_INNO_DP=y`) with
+    pre-relocation framebuffer reservation (`DM_FLAG_PRE_RELOC` + `bootph-all`),
+    downstream DP-to-HDMI bridge support, and 1080p60 EDID fallback.
+  - `dts/upstream/src/riscv/spacemit/k3.dtsi`, `k3-pinctrl.dtsi`, `k3-pico-itx.dts`:
+    Added `pmu`, `dpu`, `dp1`, and `dp1_1_cfg` (`GPIO_24` MUX6 `dp1_hpd`) nodes.
+  - `drivers/usb/host/xhci-ring.c`, `include/_exports.h`:
+    Added non-blocking XHCI USB HID touch poller `usb_touch_poll()` (jump-table
+    index `59`, offset `0x1d8`) with standard `SET_IDLE` / `GET_DESCRIPTOR(HID_REPORT)`
+    bringup for STM32/Elecrow/Waveshare USB HID touchscreens (`0484:5750`, etc.).
   - `configs/spacemit_k3_defconfig`:
-    Enabled `CONFIG_VIDEO=y`, `CONFIG_VIDEO_SIMPLE=y`,
-    `CONFIG_VIDEO_DT_SIMPLEFB=y`, `CONFIG_SYS_WHITE_ON_BLACK=y`,
-    `CONFIG_DISPLAY=y`, `CONFIG_I2C_EDID=y`, `CONFIG_I2C_EDID_STANDARD=y`,
-    `CONFIG_BMP=y`, and `CONFIG_CMD_BMP=y`.
+    Enabled `CONFIG_POWER_DOMAIN=y`, `CONFIG_SPACEMIT_K3_POWER_DOMAIN=y`,
+    `CONFIG_VIDEO=y`, `CONFIG_VIDEO_SPACEMIT=y`, `CONFIG_DISPLAY_SPACEMIT_INNO_DP=y`,
+    `CONFIG_VIDEO_SIMPLE=y`, `CONFIG_VIDEO_DT_SIMPLEFB=y`,
+    `CONFIG_SYS_WHITE_ON_BLACK=y`, `CONFIG_DISPLAY=y`, `CONFIG_I2C_EDID=y`,
+    `CONFIG_I2C_EDID_STANDARD=y`, `CONFIG_BMP=y`, and `CONFIG_CMD_BMP=y`.
 
 * **A100 Cores (`hart 8..15`) & RVV 1.0 (`zvkb`) Readiness**
   - `drivers/clk/spacemit/clk-k3.c`, `board/spacemit/k3/board.c`:
@@ -2193,7 +2208,7 @@ Pico-ITX** (`spacemit/k3-pico-itx`).
     interrupt wiring so OpenSBI registers all 16 harts (`0..15`).
 
 * **Automated Build Script**
-  - Run `./build.sh` from the repository root (`./build.sh clean` to clean).
+  - Run `./compile.sh` from the repository root (`./compile.sh clean` to clean).
 
 
 2. Accessing the Ethernet & HDMI Jump Table (`gd->jt`) from Rust
@@ -2249,6 +2264,7 @@ On 64-bit RISC-V (`arch/riscv/include/asm/global_data.h`), U-Boot holds the
 | **56** | **`0x1c0` (448)** | **`blk_get_capacity`** | `unsigned long (*blk_get_capacity)(void)` |
 | **57** | **`0x1c8` (456)** | **`blk_read_lba`** | `unsigned long (*blk_read_lba)(unsigned long start, unsigned long blkcnt, void *buffer)` |
 | **58** | **`0x1d0` (464)** | **`blk_write_lba`** | `unsigned long (*blk_write_lba)(unsigned long start, unsigned long blkcnt, const void *buffer)` |
+| **59** | **`0x1d8` (472)** | **`usb_touch_poll`** | `int (*usb_touch_poll)(void)` |
 
 *(Note: `video_get_xsize`, `video_get_ysize`, `video_clear`, and `video_fill`
 accept `NULL` (`core::ptr::null_mut()`) for `dev` and automatically target the
@@ -2311,6 +2327,9 @@ pub struct UBootJumpTable {
     pub blk_get_capacity: unsafe extern "C" fn() -> c_ulong,
     pub blk_read_lba: unsafe extern "C" fn(start: c_ulong, blkcnt: c_ulong, buffer: *mut c_void) -> c_ulong,
     pub blk_write_lba: unsafe extern "C" fn(start: c_ulong, blkcnt: c_ulong, buffer: *const c_void) -> c_ulong,
+
+    // USB XHCI HID Touch Wakeup API (offset 0x1d8: non-blocking interrupt-IN poll)
+    pub usb_touch_poll: unsafe extern "C" fn() -> c_int,
 }
 
 /// Retrieve U-Boot's Jump Table pointer from the RISC-V `gp` (`x3`) register.

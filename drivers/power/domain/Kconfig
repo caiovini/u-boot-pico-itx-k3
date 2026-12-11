@@ -125,6 +125,13 @@ config SCMI_POWER_DOMAIN
 	  Enable power domain implementation based on SCMI power domain
 	  management protocol.
 
+config SPACEMIT_K3_POWER_DOMAIN
+	bool "Enable SpacemiT K3 power domain driver"
+	depends on POWER_DOMAIN && TARGET_SPACEMIT_K3
+	help
+	  Enable support for manipulating SpacemiT K3 on-SoC power domains
+	  (LCD0, LCD1, GPU, VPU, Audio) via APMU MMIO registers.
+
 config TEGRA186_POWER_DOMAIN
 	bool "Enable Tegra186 BPMP-based power domain driver"
 	depends on TEGRA186_BPMP

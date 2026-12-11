@@ -1435,4 +1435,6 @@ config SPL_HIDE_LOGO_VERSION
 	  Enable this option to hide this information.
 endif
 
+source "drivers/video/spacemit/Kconfig"
+
 endmenu

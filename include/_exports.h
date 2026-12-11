@@ -111,3 +111,6 @@
 	EXPORT_FUNC(blk_write_lba, unsigned long, blk_write_lba,
 		    unsigned long start, unsigned long blkcnt, const void *buffer)
 #endif
+#if CONFIG_IS_ENABLED(USB_XHCI_HCD)
+	EXPORT_FUNC(usb_touch_poll, int, usb_touch_poll, void)
+#endif
